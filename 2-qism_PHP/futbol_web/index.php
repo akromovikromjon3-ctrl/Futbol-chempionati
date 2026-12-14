@@ -52,6 +52,30 @@ function belgila(string $matn, string $q): string
     return $res ?? $safe;
 }
 
+/**
+ * Jadval qatoridagi «Tahrirlash» va «O‘chirish» amallari blokini yaratadi.
+ */
+function renderActions(int $id, string $fullName, string $editHref, string $returnTab, string $csrf, array $keep = []): string
+{
+    $hidden = '';
+    foreach ($keep as $k => $v) {
+        if ($v !== '' && $v !== null && $v !== 0) {
+            $hidden .= '<input type="hidden" name="' . e($k) . '" value="' . e($v) . '">';
+        }
+    }
+    return '<div class="actions">'
+        . '<a class="btn btn-sm btn-edit" href="' . e($editHref) . '">✏️ Tahrirlash</a>'
+        . '<form class="inline-form" method="post" action="index.php" data-confirm="«' . e($fullName) . '» o‘chirilsinmi?">'
+        . '<input type="hidden" name="csrf" value="' . e($csrf) . '">'
+        . '<input type="hidden" name="action" value="delete">'
+        . '<input type="hidden" name="id" value="' . e($id) . '">'
+        . '<input type="hidden" name="return_tab" value="' . e($returnTab) . '">'
+        . $hidden
+        . '<button type="submit" class="btn btn-sm btn-del">🗑️ O‘chirish</button>'
+        . '</form>'
+        . '</div>';
+}
+
 /* ===================== 2. CSRF token ===================== */
 if (empty($_SESSION['csrf'])) {
     $_SESSION['csrf'] = bin2hex(random_bytes(32));
@@ -287,6 +311,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $retTab = (string)($_POST['return_tab'] ?? 'search');
                 go($keep + ($retTab === 'all' ? ['tab' => 'all'] : []));
             }
+        } elseif ($action === 'delete') {
+            $id = filter_var($_POST['id'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            if ($id === false) {
+                throw new InvalidArgumentException('Noto‘g‘ri ID.');
+            }
+            $stmt = mysqli_prepare($conn, 'DELETE FROM futbolchilar WHERE id = ?');
+            mysqli_stmt_bind_param($stmt, 'i', $id);
+            mysqli_stmt_execute($stmt);
+            $deleted = mysqli_stmt_affected_rows($stmt) > 0;
+            flash($deleted ? 'Futbolchi o‘chirildi (ID: ' . $id . ').' : 'Futbolchi topilmadi.', $deleted ? 'ok' : 'err');
+            $retTab = (string)($_POST['return_tab'] ?? 'search');
+            go($keep + ($retTab === 'all' ? ['tab' => 'all'] : []));
         }
 
         go($keep);
@@ -555,6 +591,9 @@ $narxArrow = $sort === 'narx_asc' ? ' ▲' : ($sort === 'narx_desc' ? ' ▼' : '
     .btn-sm { padding: 6px 10px; font-size: 13px; border-radius: 8px; }
     .btn-edit { background: #ecfdf5; color: var(--primary); }
     .btn-edit:hover { background: #d1fae5; }
+    .btn-del { background: #fef2f2; color: #dc2626; }
+    .btn-del:hover { background: #fee2e2; }
+    form.inline-form { display: inline; margin: 0; }
     .form-actions { display: flex; gap: 10px; margin-top: 18px; }
     .form-actions .btn { flex: 1; }
 
@@ -758,10 +797,14 @@ $narxArrow = $sort === 'narx_asc' ? ' ▲' : ($sort === 'narx_desc' ? ' ▼' : '
                         <td><?= e($r['tugilgan_kuni']) ?></td>
                         <td class="num"><?= pul($r['narxi_eur']) ?> €</td>
                         <td>
-                            <div class="actions">
-                                <a class="btn btn-sm btn-edit"
-                                   href="<?= e(url(['edit' => (int)$r['id'], 'q' => $q, 'club' => $clubQ, 'nat' => $natQ, 'pos' => $posQ, 'liga' => $liga ?: '', 'sort' => $sort === 'id_asc' ? '' : $sort])) ?>">✏️ Tahrirlash</a>
-                            </div>
+                            <?= renderActions(
+                                (int)$r['id'],
+                                $r['ism'] . ' ' . $r['familiya'],
+                                url(['edit' => (int)$r['id'], 'q' => $q, 'club' => $clubQ, 'nat' => $natQ, 'pos' => $posQ, 'liga' => $liga ?: '', 'sort' => $sort === 'id_asc' ? '' : $sort]),
+                                'search',
+                                $csrf,
+                                ['q' => $q, 'club' => $clubQ, 'nat' => $natQ, 'pos' => $posQ, 'liga' => $liga ?: '', 'sort' => $sort === 'id_asc' ? '' : $sort]
+                            ) ?>
                         </td>
                     </tr>
                 <?php endforeach; ?>
@@ -812,10 +855,13 @@ $narxArrow = $sort === 'narx_asc' ? ' ▲' : ($sort === 'narx_desc' ? ' ▼' : '
                         <td><?= e($r['tugilgan_kuni']) ?></td>
                         <td class="num"><?= pul($r['narxi_eur']) ?> €</td>
                         <td>
-                            <div class="actions">
-                                <a class="btn btn-sm btn-edit"
-                                   href="<?= e(url(['edit' => (int)$r['id'], 'tab' => 'all'])) ?>">✏️ Tahrirlash</a>
-                            </div>
+                            <?= renderActions(
+                                (int)$r['id'],
+                                $r['ism'] . ' ' . $r['familiya'],
+                                url(['edit' => (int)$r['id'], 'tab' => 'all']),
+                                'all',
+                                $csrf
+                            ) ?>
                         </td>
                     </tr>
                 <?php endforeach; ?>
@@ -955,8 +1001,38 @@ $narxArrow = $sort === 'narx_asc' ? ' ▲' : ($sort === 'narx_desc' ? ' ▼' : '
     const CLUBS     = <?= json_encode($jamoalar, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>;
     const NATS      = <?= json_encode($millatlar, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>;
     const TURNIR    = <?= json_encode($turnir, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>;
-    const TOTAL_CNT = <?= (int)$soni ?>;
-    const EDIT_ID   = <?= json_encode($isEdit ? (int)$editRow['id'] : 0) ?>;
+    const TOTAL_CNT  = <?= (int)$soni ?>;
+    const EDIT_ID    = <?= json_encode($isEdit ? (int)$editRow['id'] : 0) ?>;
+    const CSRF_TOKEN = <?= json_encode($csrf, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>;
+
+    function buildActionsHtml(id, fullName, editHref, returnTab, keepParams = {}) {
+        let hidden = '';
+        for (const [k, v] of Object.entries(keepParams)) {
+            if (v !== '' && v !== null && v !== undefined && v !== 0 && v !== '0') {
+                hidden += `<input type="hidden" name="${escHtml(k)}" value="${escHtml(v)}">`;
+            }
+        }
+        return `<div class="actions">` +
+            `<a class="btn btn-sm btn-edit" href="${escHtml(editHref)}">✏️ Tahrirlash</a>` +
+            `<form class="inline-form" method="post" action="index.php" data-confirm="«${escHtml(fullName)}» o‘chirilsinmi?">` +
+            `<input type="hidden" name="csrf" value="${escHtml(CSRF_TOKEN)}">` +
+            `<input type="hidden" name="action" value="delete">` +
+            `<input type="hidden" name="id" value="${escHtml(id)}">` +
+            `<input type="hidden" name="return_tab" value="${escHtml(returnTab)}">` +
+            hidden +
+            `<button type="submit" class="btn btn-sm btn-del">🗑️ O‘chirish</button>` +
+            `</form>` +
+            `</div>`;
+    }
+
+    document.addEventListener('submit', e => {
+        const form = e.target;
+        if (form instanceof HTMLFormElement && form.dataset.confirm) {
+            if (!confirm(form.dataset.confirm)) {
+                e.preventDefault();
+            }
+        }
+    });
 
     function escHtml(s) {
         return String(s ?? '').replace(/[&<>"']/g, ch => ({
@@ -1143,7 +1219,7 @@ $narxArrow = $sort === 'narx_asc' ? ' ▲' : ($sort === 'narx_desc' ? ' ▼' : '
                         `<td>${escHtml(r.millati)}</td>` +
                         `<td>${escHtml(r.tugilgan_kuni)}</td>` +
                         `<td class="num">${formatEur(r.narxi_eur)} €</td>` +
-                        `<td><div class="actions"><a class="btn btn-sm btn-edit" href="index.php?edit=${escHtml(r.id)}&tab=all">✏️ Tahrirlash</a></div></td>`;
+                        `<td>${buildActionsHtml(r.id, r.ism + ' ' + r.familiya, 'index.php?edit=' + r.id + '&tab=all', 'all')}</td>`;
                     allTbody.prepend(tr);
                     if (r.millati && !NATS.includes(r.millati)) {
                         NATS.push(r.millati);
@@ -1214,11 +1290,7 @@ $narxArrow = $sort === 'narx_asc' ? ' ▲' : ($sort === 'narx_desc' ? ' ▼' : '
                 <td>${highlightText(r.millati, natVal)}</td>
                 <td>${escHtml(r.tugilgan_kuni)}</td>
                 <td class="num">${formatEur(r.narxi_eur)} €</td>
-                <td>
-                    <div class="actions">
-                        <a class="btn btn-sm btn-edit" href="${escHtml(editHref)}">✏️ Tahrirlash</a>
-                    </div>
-                </td>
+                <td>${buildActionsHtml(r.id, fullName, editHref, 'search', { q: qVal, club: clubVal, nat: natVal, pos: posVal, liga: ligaVal, sort: sortVal === 'id_asc' ? '' : sortVal })}</td>
             </tr>`;
         }).join('');
     }
