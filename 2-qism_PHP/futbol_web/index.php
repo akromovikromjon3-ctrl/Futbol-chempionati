@@ -84,11 +84,12 @@ $csrf = $_SESSION['csrf'];
 
 /* ===================== 3. Saralash va pozitsiyalar ===================== */
 $sortMap = [
-    'id_asc'    => ['f.id ASC',                    'ID bo‘yicha'],
-    'narx_desc' => ['f.narxi_eur DESC',             'Narxi: kamayish (DESC)'],
-    'narx_asc'  => ['f.narxi_eur ASC',              'Narxi: o‘sish (ASC)'],
-    'ism_asc'   => ['f.ism ASC, f.familiya ASC',    'Ism (A–Z)'],
-    'raqam_asc' => ['f.raqam ASC',                  'Raqam bo‘yicha'],
+    'id_asc'    => ['f.id ASC',                       'ID bo‘yicha'],
+    'gol_desc'  => ['f.gollar DESC, f.narxi_eur DESC','Gollar: ko‘p (DESC)'],
+    'narx_desc' => ['f.narxi_eur DESC',                'Narxi: kamayish (DESC)'],
+    'narx_asc'  => ['f.narxi_eur ASC',                 'Narxi: o‘sish (ASC)'],
+    'ism_asc'   => ['f.ism ASC, f.familiya ASC',       'Ism (A–Z)'],
+    'raqam_asc' => ['f.raqam ASC',                     'Raqam bo‘yicha'],
 ];
 $pozitsiyalar = ['Darvozabon', 'Himoyachi', 'Yarim himoyachi', 'Hujumchi'];
 
@@ -98,6 +99,7 @@ $jamoalar  = [];
 $jamoaIds  = [];
 $millatlar = [];
 $turnir    = [];
+$oyinlar   = [];
 $dbError   = null;
 
 try {
@@ -126,6 +128,20 @@ try {
          LEFT JOIN murabbiylar m ON j.id = m.jamoa_id
          ORDER BY l.id ASC, t.ochko DESC, t.toflar_farqi DESC, t.urilgan_gol DESC');
     $turnir = mysqli_fetch_all($resT, MYSQLI_ASSOC);
+
+    $resO = mysqli_query($conn,
+        'SELECT o.id, o.liga_id, l.nomi AS liga_nomi,
+                j1.nomi AS mezbon_nomi, j2.nomi AS mehmon_nomi,
+                CONCAT(h.ism, " ", h.familiya) AS hakam_nomi,
+                DATE_FORMAT(o.oyin_sanasi, "%Y-%m-%d %H:%i") AS oyin_vaqti,
+                o.mezbon_gol, o.mehmon_gol, o.holati
+         FROM oyinlar o
+         INNER JOIN ligalar l ON o.liga_id = l.id
+         INNER JOIN jamoalar j1 ON o.mezbon_jamoa_id = j1.id
+         INNER JOIN jamoalar j2 ON o.mehmon_jamoa_id = j2.id
+         LEFT JOIN hakamlar h ON o.hakam_id = h.id
+         ORDER BY FIELD(o.holati, "Rejalashtirilgan", "Tugagan"), o.oyin_sanasi ASC, o.id ASC');
+    $oyinlar = mysqli_fetch_all($resO, MYSQLI_ASSOC);
 } catch (mysqli_sql_exception $ex) {
     error_log('[DB] ' . $ex->getMessage());
     $dbError = 'Ma’lumotlarni o‘qishda xatolik' . (DB_DEBUG ? ': ' . $ex->getMessage() : '.');
@@ -229,6 +245,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
 
+            $gollarRaw = trim((string)($_POST['gollar'] ?? ''));
+            if ($gollarRaw === '') {
+                $gollar = 0;
+            } else {
+                $gollar = filter_var($gollarRaw, FILTER_VALIDATE_INT,
+                    ['options' => ['min_range' => 0, 'max_range' => 999]]);
+                if ($gollar === false) {
+                    $xatolar[] = 'Gollar soni 0 dan 999 gacha butun son bo‘lishi kerak.';
+                }
+            }
+
             $id = 0;
             if ($action === 'update') {
                 $id = filter_var($_POST['id'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
@@ -246,6 +273,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $_SESSION['old'] = $data + [
                     'jamoa_id'      => (string)($jamoaId ?: ($_POST['jamoa_id'] ?? '')),
                     'raqam'         => $raqamRaw,
+                    'gollar'        => $gollarRaw,
                     'tugilgan_kuni' => $tugilgan,
                     'narxi_eur'     => (string)($_POST['narxi_eur'] ?? ''),
                 ];
@@ -255,20 +283,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             if ($action === 'add') {
                 $stmt = mysqli_prepare($conn,
-                    'INSERT INTO futbolchilar (jamoa_id, ism, familiya, pozitsiya, raqam, millati, tugilgan_kuni, narxi_eur)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
-                mysqli_stmt_bind_param($stmt, 'isssissd',
+                    'INSERT INTO futbolchilar (jamoa_id, ism, familiya, pozitsiya, raqam, gollar, millati, tugilgan_kuni, narxi_eur)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+                mysqli_stmt_bind_param($stmt, 'isssiissd',
                     $jamoaId, $data['ism'], $data['familiya'], $data['pozitsiya'],
-                    $raqam, $data['millati'], $tugilgan, $narx);
+                    $raqam, $gollar, $data['millati'], $tugilgan, $narx);
                 mysqli_stmt_execute($stmt);
                 $newId = mysqli_insert_id($conn);
                 $msg = 'Yangi futbolchi qo‘shildi (ID: ' . $newId . ').';
 
                 if ($isAjaxAdd) {
                     $stRow = mysqli_prepare($conn,
-                        'SELECT f.id, f.jamoa_id, f.ism, f.familiya, f.pozitsiya, f.raqam,
+                        'SELECT f.id, f.jamoa_id, f.ism, f.familiya, f.pozitsiya, f.raqam, f.gollar,
                                 f.millati, f.tugilgan_kuni, f.narxi_eur,
-                                j.nomi AS jamoa_nomi, l.nomi AS liga_nomi
+                                j.nomi AS jamoa_nomi, j.liga_id, l.nomi AS liga_nomi
                          FROM futbolchilar f
                          INNER JOIN jamoalar j ON f.jamoa_id = j.id
                          INNER JOIN ligalar l ON j.liga_id = l.id
@@ -301,11 +329,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmt = mysqli_prepare($conn,
                     'UPDATE futbolchilar
                         SET jamoa_id = ?, ism = ?, familiya = ?, pozitsiya = ?,
-                            raqam = ?, millati = ?, tugilgan_kuni = ?, narxi_eur = ?
+                            raqam = ?, gollar = ?, millati = ?, tugilgan_kuni = ?, narxi_eur = ?
                       WHERE id = ?');
-                mysqli_stmt_bind_param($stmt, 'isssissdi',
+                mysqli_stmt_bind_param($stmt, 'isssiissdi',
                     $jamoaId, $data['ism'], $data['familiya'], $data['pozitsiya'],
-                    $raqam, $data['millati'], $tugilgan, $narx, $id);
+                    $raqam, $gollar, $data['millati'], $tugilgan, $narx, $id);
                 mysqli_stmt_execute($stmt);
                 flash('Futbolchi ma’lumotlari yangilandi.');
                 $retTab = (string)($_POST['return_tab'] ?? 'search');
@@ -339,9 +367,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 // Futbolchilarni (ism/familiya, klub, millat, pozitsiya, liga) bo'yicha olish
 function fetchPlayers(mysqli $conn, string $qPlayer, string $qClub, string $qNat, string $pos, int $liga, string $orderBy): array
 {
-    $sql = 'SELECT f.id, f.jamoa_id, f.ism, f.familiya, f.pozitsiya, f.raqam,
+    $sql = 'SELECT f.id, f.jamoa_id, f.ism, f.familiya, f.pozitsiya, f.raqam, f.gollar,
                    f.millati, f.tugilgan_kuni, f.narxi_eur,
-                   j.nomi AS jamoa_nomi, l.nomi AS liga_nomi
+                   j.nomi AS jamoa_nomi, j.liga_id, l.nomi AS liga_nomi
             FROM futbolchilar f
             INNER JOIN jamoalar j ON f.jamoa_id = j.id
             INNER JOIN ligalar l ON j.liga_id = l.id
@@ -463,7 +491,7 @@ try {
     $editId = filter_var($_GET['edit'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
     if ($editId) {
         $stmt = mysqli_prepare($conn,
-            'SELECT id, jamoa_id, ism, familiya, pozitsiya, raqam, millati, tugilgan_kuni, narxi_eur
+            'SELECT id, jamoa_id, ism, familiya, pozitsiya, raqam, gollar, millati, tugilgan_kuni, narxi_eur
              FROM futbolchilar WHERE id = ?');
         mysqli_stmt_bind_param($stmt, 'i', $editId);
         mysqli_stmt_execute($stmt);
@@ -488,7 +516,7 @@ try {
 $isEdit    = $editRow !== null;
 $f         = $old ?? $editRow ?? [];
 $reqTab    = (string)($_GET['tab'] ?? 'search');
-$validTabs = ['search', 'all', 'standings', 'form'];
+$validTabs = ['search', 'all', 'standings', 'matches', 'scorers', 'form'];
 if (!in_array($reqTab, $validTabs, true)) {
     $reqTab = 'search';
 }
@@ -535,7 +563,7 @@ $narxArrow = $sort === 'narx_asc' ? ' ▲' : ($sort === 'narx_desc' ? ' ▼' : '
         color: var(--text);
         line-height: 1.5;
     }
-    .wrap { max-width: 1320px; margin: 0 auto; padding: 28px 20px 48px; }
+    .wrap { max-width: 1320px; margin: 0 auto; padding: 24px 16px 48px; }
 
     header { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
     header h1 { margin: 0; font-size: 26px; letter-spacing: -.3px; }
@@ -547,11 +575,11 @@ $narxArrow = $sort === 'narx_asc' ? ' ▲' : ($sort === 'narx_desc' ? ' ▼' : '
     .stat span { font-size: 12px; color: var(--muted); }
 
     /* Oynalar (Tablar) */
-    .tabs { display: flex; gap: 10px; margin-bottom: 18px; flex-wrap: wrap; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 18px; flex-wrap: wrap; }
     .tab-btn {
-        display: inline-flex; align-items: center; gap: 8px;
-        padding: 11px 18px; font-size: 14.5px; font-weight: 600;
-        border-radius: 12px; border: 1px solid var(--line);
+        display: inline-flex; align-items: center; gap: 6px;
+        padding: 9px 14px; font-size: 13.5px; font-weight: 600;
+        border-radius: 11px; border: 1px solid var(--line);
         background: var(--card); color: var(--text); cursor: pointer;
         box-shadow: var(--shadow); transition: .15s; font-family: inherit;
     }
@@ -588,7 +616,7 @@ $narxArrow = $sort === 'narx_asc' ? ' ▲' : ($sort === 'narx_desc' ? ' ▼' : '
     .btn-primary:hover { background: var(--primary-dark); }
     .btn-light { background: #fff; color: var(--text); border-color: #d1d5db; }
     .btn-light:hover { background: #f3f4f6; }
-    .btn-sm { padding: 6px 10px; font-size: 13px; border-radius: 8px; }
+    .btn-sm { padding: 5px 8px; font-size: 12px; border-radius: 7px; }
     .btn-edit { background: #ecfdf5; color: var(--primary); }
     .btn-edit:hover { background: #d1fae5; }
     .btn-del { background: #fef2f2; color: #dc2626; }
@@ -605,9 +633,9 @@ $narxArrow = $sort === 'narx_asc' ? ' ▲' : ($sort === 'narx_desc' ? ' ▼' : '
     @media (max-width: 580px) { .search-grid { grid-template-columns: 1fr; } }
 
     .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
-    table { width: 100%; border-collapse: collapse; font-size: 14px; }
-    th, td { padding: 11px 12px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
-    th { background: #f9fafb; font-size: 12px; text-transform: uppercase; letter-spacing: .4px; color: var(--muted); }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 8px 7px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+    th { background: #f9fafb; font-size: 11.5px; text-transform: uppercase; letter-spacing: .35px; color: var(--muted); }
     th a { color: inherit; text-decoration: none; }
     th a:hover { color: var(--primary); }
     th.num, td.num { text-align: right; }
@@ -616,6 +644,15 @@ $narxArrow = $sort === 'narx_asc' ? ' ▲' : ($sort === 'narx_desc' ? ' ▼' : '
     tbody tr.active { background: #ecfdf5; }
     tbody tr:last-child td { border-bottom: none; }
     .badge { display: inline-block; padding: 3px 9px; border-radius: 999px; background: #dcfce7; color: #166534; font-size: 12px; font-weight: 600; }
+    .badge-plan { background: #e0f2fe; color: #0369a1; }
+    .score-pill { display: inline-block; min-width: 58px; text-align: center; padding: 3px 10px; border-radius: 8px; background: #f1f5f9; color: #0f172a; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .vs-pill { display: inline-block; min-width: 58px; text-align: center; padding: 3px 10px; border-radius: 8px; background: #fef3c7; color: #92400e; font-weight: 700; font-size: 12px; }
+    .goal-pill { display: inline-block; padding: 3px 9px; border-radius: 999px; background: #fef9c3; color: #854d0e; font-weight: 700; font-size: 12px; }
+    .filter-bar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .filter-bar input[type="search"] { width: 240px; }
+    .league-block { margin-bottom: 22px; }
+    .league-block:last-child { margin-bottom: 0; }
+    .league-title { margin: 0 0 10px; font-size: 15.5px; color: var(--primary-dark); display: flex; align-items: center; justify-content: space-between; }
     .sub { display: block; font-size: 11px; color: var(--muted); }
     .actions { display: flex; gap: 6px; }
     .empty { text-align: center; color: var(--muted); padding: 36px 12px; }
@@ -668,7 +705,7 @@ $narxArrow = $sort === 'narx_asc' ? ' ▲' : ($sort === 'narx_desc' ? ' ▼' : '
         <div class="flash err"><?= e($dbError) ?></div>
     <?php endif; ?>
 
-    <!-- ============ 4 TA TARTIBLI OYNA TUGMALARI ============ -->
+    <!-- ============ 6 TA TARTIBLI OYNA TUGMALARI ============ -->
     <nav class="tabs">
         <button type="button" class="tab-btn <?= $activeTab === 'search' ? 'active' : '' ?>" data-tab="search">
             🔍 Qidirish
@@ -678,6 +715,12 @@ $narxArrow = $sort === 'narx_asc' ? ' ▲' : ($sort === 'narx_desc' ? ' ▼' : '
         </button>
         <button type="button" class="tab-btn <?= $activeTab === 'standings' ? 'active' : '' ?>" data-tab="standings">
             🏆 Turnir jadvali (<?= count($turnir) ?>)
+        </button>
+        <button type="button" class="tab-btn <?= $activeTab === 'matches' ? 'active' : '' ?>" data-tab="matches">
+            📅 O‘yinlar jadvali (<?= count($oyinlar) ?>)
+        </button>
+        <button type="button" class="tab-btn <?= $activeTab === 'scorers' ? 'active' : '' ?>" data-tab="scorers">
+            ⚽ To‘purarlar (Top 10)
         </button>
         <button type="button" class="tab-btn <?= $activeTab === 'form' ? 'active' : '' ?>" data-tab="form">
             <?= $isEdit ? '✏️ Futbolchini tahrirlash' : '➕ Yangi futbolchi' ?>
@@ -766,8 +809,9 @@ $narxArrow = $sort === 'narx_asc' ? ' ▲' : ($sort === 'narx_desc' ? ' ▼' : '
                     <th>Jamoa</th>
                     <th>Pozitsiya</th>
                     <th>№</th>
+                    <th class="num">Gol</th>
                     <th>Millati</th>
-                    <th>Tug‘ilgan sana</th>
+                    <th>Sana</th>
                     <th class="num">
                         <a href="<?= e(url(['q' => $q, 'club' => $clubQ, 'nat' => $natQ, 'pos' => $posQ, 'liga' => $liga ?: '', 'sort' => $narxNext])) ?>" title="Narx bo‘yicha saralash">
                             Narxi, €<?= $narxArrow ?>
@@ -779,7 +823,7 @@ $narxArrow = $sort === 'narx_asc' ? ' ▲' : ($sort === 'narx_desc' ? ' ▼' : '
                 <tbody id="players-tbody">
                 <?php if ($hasSearch && !$rows): ?>
                     <tr>
-                        <td colspan="9" class="empty">Tanlangan shart bo‘yicha futbolchi topilmadi.</td>
+                        <td colspan="10" class="empty">Tanlangan shart bo‘yicha futbolchi topilmadi.</td>
                     </tr>
                 <?php endif; ?>
 
@@ -793,6 +837,7 @@ $narxArrow = $sort === 'narx_asc' ? ' ▲' : ($sort === 'narx_desc' ? ' ▼' : '
                         </td>
                         <td><span class="badge"><?= e($r['pozitsiya']) ?></span></td>
                         <td>#<?= e($r['raqam']) ?></td>
+                        <td class="num"><span class="goal-pill">⚽ <?= e($r['gollar']) ?></span></td>
                         <td><?= belgila($r['millati'], $natQ) ?></td>
                         <td><?= e($r['tugilgan_kuni']) ?></td>
                         <td class="num"><?= pul($r['narxi_eur']) ?> €</td>
@@ -834,8 +879,9 @@ $narxArrow = $sort === 'narx_asc' ? ' ▲' : ($sort === 'narx_desc' ? ' ▼' : '
                     <th>Jamoa</th>
                     <th>Pozitsiya</th>
                     <th>№</th>
+                    <th class="num">Gol</th>
                     <th>Millati</th>
-                    <th>Tug‘ilgan sana</th>
+                    <th>Sana</th>
                     <th class="num">Narxi, €</th>
                     <th>Amallar</th>
                 </tr>
@@ -851,6 +897,7 @@ $narxArrow = $sort === 'narx_asc' ? ' ▲' : ($sort === 'narx_desc' ? ' ▼' : '
                         </td>
                         <td><span class="badge"><?= e($r['pozitsiya']) ?></span></td>
                         <td>#<?= e($r['raqam']) ?></td>
+                        <td class="num"><span class="goal-pill">⚽ <?= e($r['gollar']) ?></span></td>
                         <td><?= e($r['millati']) ?></td>
                         <td><?= e($r['tugilgan_kuni']) ?></td>
                         <td class="num"><?= pul($r['narxi_eur']) ?> €</td>
@@ -905,7 +952,62 @@ $narxArrow = $sort === 'narx_asc' ? ' ▲' : ($sort === 'narx_desc' ? ' ▼' : '
         </div>
     </section>
 
-    <!-- ============ 4-OYNA: YANGI FUTBOLCHI QO‘SHISH / TAHRIRLASH ============ -->
+    <!-- ============ 4-OYNA: KLUBLAR O‘YINLAR JADVALI ============ -->
+    <section class="card" id="win-matches" <?= $activeTab === 'matches' ? '' : 'hidden' ?>>
+        <div class="card-head">
+            <h2>📅 Klublar o‘yinlar jadvali (qaysi klub kim bilan o‘ynaydi)</h2>
+            <div class="filter-bar">
+                <input type="search" id="matches_club_search" placeholder="🔍 Klub nomi (masalan: Real, Paxtakor)...">
+                <select id="matches_liga_filter" class="inline-select">
+                    <option value="">Barcha ligalar</option>
+                    <?php foreach ($ligalar as $lg): ?>
+                        <option value="<?= e($lg['id']) ?>"><?= e($lg['nomi']) ?></option>
+                    <?php endforeach; ?>
+                </select>
+                <select id="matches_status_filter" class="inline-select" style="min-width:160px">
+                    <option value="">Barcha holatlar</option>
+                    <option value="Rejalashtirilgan">Rejalashtirilgan</option>
+                    <option value="Tugagan">Tugagan</option>
+                </select>
+            </div>
+        </div>
+
+        <div class="table-wrap">
+            <table>
+                <thead>
+                <tr>
+                    <th>#</th>
+                    <th>Liga</th>
+                    <th>Mezbon jamoa</th>
+                    <th style="text-align:center">Hisob / Vs</th>
+                    <th>Mehmon jamoa</th>
+                    <th>Sana va vaqt</th>
+                    <th>Hakam</th>
+                    <th>Holati</th>
+                </tr>
+                </thead>
+                <tbody id="matches-tbody"></tbody>
+            </table>
+        </div>
+    </section>
+
+    <!-- ============ 5-OYNA: FUTBOLCHILAR GOLLAR REYTINGI (TOP 10) ============ -->
+    <section class="card" id="win-scorers" <?= $activeTab === 'scorers' ? '' : 'hidden' ?>>
+        <div class="card-head">
+            <h2>⚽ To‘purarlar reytingi (Top 10)</h2>
+            <select id="scorers_liga_filter" class="inline-select">
+                <option value="all">Umumiy Top 10 (barcha ligalar)</option>
+                <option value="by_league">Har bir ligadan Top 10 (6 ta liga)</option>
+                <?php foreach ($ligalar as $lg): ?>
+                    <option value="<?= e($lg['id']) ?>"><?= e($lg['nomi']) ?> — Top 10</option>
+                <?php endforeach; ?>
+            </select>
+        </div>
+
+        <div id="scorers-content"></div>
+    </section>
+
+    <!-- ============ 6-OYNA: YANGI FUTBOLCHI QO‘SHISH / TAHRIRLASH ============ -->
     <section class="card form-card" id="win-form" <?= $activeTab === 'form' ? '' : 'hidden' ?>>
         <h2><?= $isEdit ? '✏️ Tahrirlash (ID: ' . e($editRow['id']) . ')' : '➕ Yangi futbolchi qo‘shish' ?></h2>
 
@@ -978,9 +1080,18 @@ $narxArrow = $sort === 'narx_asc' ? ' ▲' : ($sort === 'narx_desc' ? ' ▼' : '
                 </div>
             </div>
 
-            <label for="narxi_eur">Transfer narxi (EUR)</label>
-            <input id="narxi_eur" name="narxi_eur" inputmode="numeric"
-                   value="<?= e(isset($f['narxi_eur']) ? (is_numeric($f['narxi_eur']) && (float)$f['narxi_eur'] == (int)$f['narxi_eur'] ? (string)(int)$f['narxi_eur'] : (string)$f['narxi_eur']) : '') ?>">
+            <div class="row-2">
+                <div>
+                    <label for="narxi_eur">Transfer narxi (EUR)</label>
+                    <input id="narxi_eur" name="narxi_eur" inputmode="numeric"
+                           value="<?= e(isset($f['narxi_eur']) ? (is_numeric($f['narxi_eur']) && (float)$f['narxi_eur'] == (int)$f['narxi_eur'] ? (string)(int)$f['narxi_eur'] : (string)$f['narxi_eur']) : '') ?>">
+                </div>
+                <div>
+                    <label for="gollar">Urilgan gollar</label>
+                    <input id="gollar" name="gollar" type="number" min="0" max="999"
+                           value="<?= e($f['gollar'] ?? '') ?>">
+                </div>
+            </div>
 
             <div class="form-actions">
                 <button type="submit" class="btn btn-primary">
@@ -998,9 +1109,12 @@ $narxArrow = $sort === 'narx_asc' ? ' ▲' : ($sort === 'narx_desc' ? ' ▼' : '
 
 <script>
 (() => {
-    const CLUBS     = <?= json_encode($jamoalar, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>;
-    const NATS      = <?= json_encode($millatlar, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>;
-    const TURNIR    = <?= json_encode($turnir, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>;
+    const CLUBS       = <?= json_encode($jamoalar, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>;
+    const NATS        = <?= json_encode($millatlar, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>;
+    const LEAGUES     = <?= json_encode($ligalar, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>;
+    const TURNIR      = <?= json_encode($turnir, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>;
+    const OYINLAR     = <?= json_encode($oyinlar, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>;
+    const ALL_PLAYERS = <?= json_encode($allRows, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>;
     const TOTAL_CNT  = <?= (int)$soni ?>;
     const EDIT_ID    = <?= json_encode($isEdit ? (int)$editRow['id'] : 0) ?>;
     const CSRF_TOKEN = <?= json_encode($csrf, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>;
@@ -1068,12 +1182,14 @@ $narxArrow = $sort === 'narx_asc' ? ' ▲' : ($sort === 'narx_desc' ? ' ▼' : '
         return starts.concat(words);
     }
 
-    /* ---------- 0. 4 ta oyna almashinuvi ---------- */
+    /* ---------- 0. 6 ta oyna almashinuvi ---------- */
     const tabButtons = document.querySelectorAll('.tab-btn');
     const windows = {
         search:    document.getElementById('win-search'),
         all:       document.getElementById('win-all'),
         standings: document.getElementById('win-standings'),
+        matches:   document.getElementById('win-matches'),
+        scorers:   document.getElementById('win-scorers'),
         form:      document.getElementById('win-form')
     };
 
@@ -1216,11 +1332,14 @@ $narxArrow = $sort === 'narx_asc' ? ' ▲' : ($sort === 'narx_desc' ? ' ▼' : '
                         `<td>${escHtml(r.jamoa_nomi)}<span class="sub">${escHtml(r.liga_nomi)}</span></td>` +
                         `<td><span class="badge">${escHtml(r.pozitsiya)}</span></td>` +
                         `<td>#${escHtml(r.raqam)}</td>` +
+                        `<td class="num"><span class="goal-pill">⚽ ${escHtml(r.gollar ?? 0)}</span></td>` +
                         `<td>${escHtml(r.millati)}</td>` +
                         `<td>${escHtml(r.tugilgan_kuni)}</td>` +
                         `<td class="num">${formatEur(r.narxi_eur)} €</td>` +
                         `<td>${buildActionsHtml(r.id, r.ism + ' ' + r.familiya, 'index.php?edit=' + r.id + '&tab=all', 'all')}</td>`;
                     allTbody.prepend(tr);
+                    ALL_PLAYERS.unshift(r);
+                    renderScorers();
                     if (r.millati && !NATS.includes(r.millati)) {
                         NATS.push(r.millati);
                         NATS.sort();
@@ -1266,7 +1385,7 @@ $narxArrow = $sort === 'narx_asc' ? ' ▲' : ($sort === 'narx_desc' ? ' ▼' : '
 
     function renderRows(rows, qVal, clubVal, natVal, posVal, ligaVal, sortVal) {
         if (!rows.length) {
-            tbody.innerHTML = '<tr><td colspan="9" class="empty">Tanlangan shart bo‘yicha futbolchi topilmadi.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="10" class="empty">Tanlangan shart bo‘yicha futbolchi topilmadi.</td></tr>';
             return;
         }
         tbody.innerHTML = rows.map(r => {
@@ -1287,6 +1406,7 @@ $narxArrow = $sort === 'narx_asc' ? ' ▲' : ($sort === 'narx_desc' ? ' ▼' : '
                 <td>${highlightText(r.jamoa_nomi, clubVal)}<span class="sub">${escHtml(r.liga_nomi)}</span></td>
                 <td><span class="badge">${escHtml(r.pozitsiya)}</span></td>
                 <td>#${escHtml(r.raqam)}</td>
+                <td class="num"><span class="goal-pill">⚽ ${escHtml(r.gollar ?? 0)}</span></td>
                 <td>${highlightText(r.millati, natVal)}</td>
                 <td>${escHtml(r.tugilgan_kuni)}</td>
                 <td class="num">${formatEur(r.narxi_eur)} €</td>
@@ -1513,6 +1633,122 @@ $narxArrow = $sort === 'narx_asc' ? ' ▲' : ($sort === 'narx_desc' ? ' ▼' : '
     }
     standingsFilter.addEventListener('change', renderStandings);
     renderStandings();
+
+    /* ---------- 5. 4-oyna: Klublar o'yinlar jadvali ---------- */
+    const matchesClubInput   = document.getElementById('matches_club_search');
+    const matchesLigaFilter  = document.getElementById('matches_liga_filter');
+    const matchesStatusFilter = document.getElementById('matches_status_filter');
+    const matchesTbody       = document.getElementById('matches-tbody');
+
+    function renderMatches() {
+        const clubQ  = matchesClubInput.value.trim();
+        const lowerQ = clubQ.toLowerCase();
+        const ligaId = matchesLigaFilter.value;
+        const status = matchesStatusFilter.value;
+
+        const filtered = OYINLAR.filter(m => {
+            if (ligaId && String(m.liga_id) !== ligaId) return false;
+            if (status && m.holati !== status) return false;
+            if (lowerQ && !m.mezbon_nomi.toLowerCase().includes(lowerQ) && !m.mehmon_nomi.toLowerCase().includes(lowerQ)) {
+                return false;
+            }
+            return true;
+        });
+
+        if (!filtered.length) {
+            matchesTbody.innerHTML = '<tr><td colspan="8" class="empty">Tanlangan shart bo‘yicha o‘yin topilmadi.</td></tr>';
+            return;
+        }
+
+        matchesTbody.innerHTML = filtered.map((m, idx) => {
+            const done = m.holati === 'Tugagan';
+            const scoreHtml = done && m.mezbon_gol !== null && m.mehmon_gol !== null
+                ? `<span class="score-pill">${escHtml(m.mezbon_gol)} : ${escHtml(m.mehmon_gol)}</span>`
+                : `<span class="vs-pill">VS</span>`;
+            const statusHtml = done
+                ? `<span class="badge">Tugagan</span>`
+                : `<span class="badge badge-plan">Rejalashtirilgan</span>`;
+            return `<tr>
+                <td>${idx + 1}</td>
+                <td>${escHtml(m.liga_nomi)}</td>
+                <td><b>${highlightText(m.mezbon_nomi, clubQ)}</b></td>
+                <td style="text-align:center">${scoreHtml}</td>
+                <td><b>${highlightText(m.mehmon_nomi, clubQ)}</b></td>
+                <td>${escHtml(m.oyin_vaqti)}</td>
+                <td>${escHtml(m.hakam_nomi || '—')}</td>
+                <td>${statusHtml}</td>
+            </tr>`;
+        }).join('');
+    }
+    matchesClubInput.addEventListener('input', renderMatches);
+    matchesLigaFilter.addEventListener('change', renderMatches);
+    matchesStatusFilter.addEventListener('change', renderMatches);
+    renderMatches();
+
+    /* ---------- 6. 5-oyna: To'purarlar reytingi (Top 10) ---------- */
+    const scorersFilter  = document.getElementById('scorers_liga_filter');
+    const scorersContent = document.getElementById('scorers-content');
+
+    function buildScorersTableHtml(list, showLeague) {
+        const sorted = [...list].sort((a, b) =>
+            (Number(b.gollar) - Number(a.gollar)) ||
+            (Number(b.narxi_eur) - Number(a.narxi_eur)) ||
+            (Number(a.id) - Number(b.id))
+        ).slice(0, 10);
+
+        if (!sorted.length) {
+            return '<div class="hint-box">Ma’lumot topilmadi.</div>';
+        }
+        const medals = ['🥇', '🥈', '🥉'];
+        const rowsHtml = sorted.map((r, i) => {
+            const rank = medals[i] || (i + 1);
+            const leagueSub = showLeague ? `<span class="sub">${escHtml(r.liga_nomi)}</span>` : '';
+            return `<tr>
+                <td><b>${rank}</b></td>
+                <td><b>${escHtml(r.ism + ' ' + r.familiya)}</b></td>
+                <td>${escHtml(r.jamoa_nomi)}${leagueSub}</td>
+                <td><span class="badge">${escHtml(r.pozitsiya)}</span></td>
+                <td>#${escHtml(r.raqam)}</td>
+                <td>${escHtml(r.millati)}</td>
+                <td class="num"><span class="goal-pill">⚽ ${escHtml(r.gollar ?? 0)}</span></td>
+                <td class="num">${formatEur(r.narxi_eur)} €</td>
+            </tr>`;
+        }).join('');
+
+        return `<div class="table-wrap"><table>
+            <thead><tr>
+                <th>O‘rin</th>
+                <th>Futbolchi</th>
+                <th>Jamoa</th>
+                <th>Pozitsiya</th>
+                <th>№</th>
+                <th>Millati</th>
+                <th class="num">Gollar</th>
+                <th class="num">Narxi, €</th>
+            </tr></thead>
+            <tbody>${rowsHtml}</tbody>
+        </table></div>`;
+    }
+
+    function renderScorers() {
+        const sel = scorersFilter.value;
+        if (sel === 'by_league') {
+            scorersContent.innerHTML = LEAGUES.map(lg => {
+                const sub = ALL_PLAYERS.filter(p => String(p.liga_id) === String(lg.id));
+                return `<div class="league-block">
+                    <h3 class="league-title">🏆 ${escHtml(lg.nomi)} (${escHtml(lg.davlat)}) — Top 10</h3>
+                    ${buildScorersTableHtml(sub, false)}
+                </div>`;
+            }).join('');
+        } else if (sel === 'all') {
+            scorersContent.innerHTML = buildScorersTableHtml(ALL_PLAYERS, true);
+        } else {
+            const sub = ALL_PLAYERS.filter(p => String(p.liga_id) === sel);
+            scorersContent.innerHTML = buildScorersTableHtml(sub, false);
+        }
+    }
+    scorersFilter.addEventListener('change', renderScorers);
+    renderScorers();
 })();
 </script>
 </body>
