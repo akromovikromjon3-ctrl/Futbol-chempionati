@@ -7,21 +7,53 @@
  */
 declare(strict_types=1);
 
-// ---- Sozlamalar ----
-const DB_HOST  = 'localhost';
-const DB_PORT  = 3306;
-const DB_USER  = 'root';
-const DB_PASS  = 'root';                // MySQL root paroli (XAMPP MySQL bo'lsa bo'sh '')
-const DB_NAME  = 'futbol_chempionati';
-const DB_DEBUG = true;                  // Amaliyotda true; real serverda false qiling!
+/**
+ * Muhit o'zgaruvchisini (Vercel Environment Variables) o'qiydi;
+ * topilmasa lokal XAMPP standart qiymatini qaytaradi.
+ */
+function env_or(string $key, string $default, bool $allowEmpty = false): string
+{
+    $v = getenv($key);
+    if ($v !== false && ($allowEmpty || $v !== '')) {
+        return $v;
+    }
+    foreach ([$_ENV, $_SERVER] as $source) {
+        if (array_key_exists($key, $source)) {
+            $val = (string)$source[$key];
+            if ($allowEmpty || $val !== '') {
+                return $val;
+            }
+        }
+    }
+    return $default;
+}
+
+// ---- Sozlamalar (Vercel env -> yo'q bo'lsa lokal MySQL) ----
+define('DB_HOST', env_or('DB_HOST', 'localhost'));
+define('DB_PORT', (int)env_or('DB_PORT', '3306'));
+define('DB_USER', env_or('DB_USER', 'root'));
+define('DB_PASS', env_or('DB_PASS', 'root', true));
+define('DB_NAME', env_or('DB_NAME', 'futbol_chempionati'));
+define('DB_SSL', in_array(strtolower(env_or('DB_SSL', 'false')), ['1', 'true', 'yes', 'on'], true));
+define('DB_DEBUG', in_array(strtolower(env_or('DB_DEBUG', 'true')), ['1', 'true', 'yes', 'on'], true));
 
 // mysqli xatolarini istisnoga aylantiramiz
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 
 try {
-    $conn = mysqli_connect(DB_HOST, DB_USER, DB_PASS, DB_NAME, DB_PORT);
-
+    $conn = mysqli_init();
     if (!$conn) {
+        throw new mysqli_sql_exception('mysqli_init ishga tushmadi');
+    }
+
+    if (DB_SSL) {
+        mysqli_ssl_set($conn, null, null, null, null, null);
+        $ok = mysqli_real_connect($conn, DB_HOST, DB_USER, DB_PASS, DB_NAME, DB_PORT, null, MYSQLI_CLIENT_SSL);
+    } else {
+        $ok = mysqli_real_connect($conn, DB_HOST, DB_USER, DB_PASS, DB_NAME, DB_PORT);
+    }
+
+    if (!$ok) {
         throw new mysqli_sql_exception(mysqli_connect_error() ?: 'Noma’lum ulanish xatosi');
     }
 
@@ -40,6 +72,7 @@ try {
 
     exit('<div style="font-family:system-ui,sans-serif;max-width:640px;margin:60px auto">'
        . '<h2 style="color:#b91c1c">Ma’lumotlar bazasiga ulanib bo‘lmadi</h2>'
-       . '<p>XAMPP’da MySQL ishga tushganini, <b>futbol_chempionati</b> bazasi yaratilganini '
-       . 'va <code>db.php</code> sozlamalarini (parol/port) tekshiring.</p>' . $tafsilot . '</div>');
+       . '<p>Lokal kompyuterda XAMPP MySQL ishga tushganini yoki Vercel’da '
+       . '<code>DB_HOST</code>, <code>DB_PORT</code>, <code>DB_USER</code>, <code>DB_PASS</code>, <code>DB_NAME</code> '
+       . 'sozlamalari to‘g‘ri kiritilganini tekshiring.</p>' . $tafsilot . '</div>');
 }
