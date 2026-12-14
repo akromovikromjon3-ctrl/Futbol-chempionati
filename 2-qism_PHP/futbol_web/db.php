@@ -34,7 +34,9 @@ define('DB_PORT', (int)env_or('DB_PORT', '3306'));
 define('DB_USER', env_or('DB_USER', 'root'));
 define('DB_PASS', env_or('DB_PASS', 'root', true));
 define('DB_NAME', env_or('DB_NAME', 'futbol_chempionati'));
-define('DB_SSL', in_array(strtolower(env_or('DB_SSL', 'false')), ['1', 'true', 'yes', 'on'], true));
+$sslEnv = env_or('DB_SSL', '');
+$autoTidb = ($sslEnv === '' && str_contains(strtolower(DB_HOST), 'tidbcloud.com'));
+define('DB_SSL', $autoTidb || in_array(strtolower($sslEnv), ['1', 'true', 'yes', 'on'], true));
 define('DB_DEBUG', in_array(strtolower(env_or('DB_DEBUG', 'true')), ['1', 'true', 'yes', 'on'], true));
 
 // mysqli xatolarini istisnoga aylantiramiz
@@ -47,8 +49,22 @@ try {
     }
 
     if (DB_SSL) {
-        mysqli_ssl_set($conn, null, null, null, null, null);
-        $ok = mysqli_real_connect($conn, DB_HOST, DB_USER, DB_PASS, DB_NAME, DB_PORT, null, MYSQLI_CLIENT_SSL);
+        $caCandidates = array_filter([
+            env_or('DB_CA', ''),
+            __DIR__ . '/certs/isrgrootx1.pem',
+            '/etc/ssl/certs/ca-certificates.crt',
+            '/etc/pki/tls/certs/ca-bundle.crt',
+        ]);
+        $caPath = null;
+        foreach ($caCandidates as $candidate) {
+            if (is_file($candidate)) {
+                $caPath = $candidate;
+                break;
+            }
+        }
+        mysqli_ssl_set($conn, null, null, $caPath, null, null);
+        $sslFlag = $caPath ? MYSQLI_CLIENT_SSL : MYSQLI_CLIENT_SSL_DONT_VERIFY_SERVER_CERT;
+        $ok = mysqli_real_connect($conn, DB_HOST, DB_USER, DB_PASS, DB_NAME, DB_PORT, null, $sslFlag);
     } else {
         $ok = mysqli_real_connect($conn, DB_HOST, DB_USER, DB_PASS, DB_NAME, DB_PORT);
     }
